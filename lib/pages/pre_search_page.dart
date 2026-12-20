@@ -7,6 +7,9 @@ import 'package:pica_comic/foundation/pair.dart';
 import 'package:pica_comic/foundation/ui_mode.dart';
 import 'package:pica_comic/pages/comic_page.dart';
 import 'package:pica_comic/pages/search_result_page.dart';
+import 'package:pica_comic/pica_rec/eh_image_lookup.dart';
+import 'package:pica_comic/pica_rec/multi_search_page.dart';
+import 'package:pica_comic/pica_rec/multi_search_service.dart';
 import 'package:pica_comic/tools/app_links.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
@@ -96,6 +99,11 @@ class _FloatingSearchBarState extends State<_FloatingSearchBar> {
               },
             ),
           ),
+        IconButton(
+          tooltip: 'EH 以图搜图',
+          icon: const Icon(Icons.image_search),
+          onPressed: () => context.to(() => const EhImageLookupPage()),
+        ),
         Tooltip(
           message: "search",
           child: IconButton(
@@ -113,8 +121,9 @@ class _FloatingSearchBarState extends State<_FloatingSearchBar> {
 class PreSearchController extends StateController {
   String target = '';
 
-  SearchPageData get searchPageData =>
-      ComicSource.find(target)!.searchPageData!;
+  static const all = '__all__';
+
+  SearchPageData? get searchPageData => ComicSource.find(target)?.searchPageData;
 
   var options = <String>[];
 
@@ -125,15 +134,10 @@ class PreSearchController extends StateController {
   bool limitHistory = true;
 
   void updateOptions() {
-    for (var source in ComicSource.sources) {
-      if (source.key == target &&
-          source.searchPageData?.searchOptions != null) {
-        options = List.generate(
-          source.searchPageData!.searchOptions!.length,
-          (index) => source.searchPageData!.searchOptions![index].defaultValue,
-        );
-      }
-    }
+    options = [
+      for (final option in searchPageData?.searchOptions ?? <SearchOptions>[])
+        option.defaultValue,
+    ];
   }
 
   void updateTarget(String i) {
@@ -145,8 +149,9 @@ class PreSearchController extends StateController {
   PreSearchController() {
     var searchSource = <String>[];
     for (var source in ComicSource.sources) {
-      searchSource.add(source.key);
+      if (source.searchPageData != null) searchSource.add(source.key);
     }
+    searchSource.add(all);
     if (!searchSource.contains(appdata.appSettings.initialSearchTarget)) {
       appdata.appSettings.initialSearchTarget = searchSource.first;
       appdata.updateSettings();
@@ -172,27 +177,32 @@ class PreSearchPage extends StatelessWidget {
   void search([String? s, String? type]) {
     var keyword = (s ?? controller.text).trim();
 
+    final context = App.mainNavigatorKey!.currentContext!;
+    final target = type ?? searchController.target;
+    if (target == PreSearchController.all) {
+      context.to(() => MultiSearchPage(keyword: keyword));
+      return;
+    }
     if (searchController.language != null &&
-        searchController.searchPageData.enableLanguageFilter) {
+        searchController.searchPageData?.enableLanguageFilter == true) {
       // 在添加语言筛选前，先移除掉可能存在的 language: 部分
       // 主要是为了解决强迫症
-      final languagePattern = RegExp(r'\s*language:\w+');
+      final languagePattern = RegExp(r'(?:^|\s)language:\w+');
       keyword = keyword.replaceAll(languagePattern, '').trim();
       keyword += " language:${searchController.language}";
     }
 
-    var context = App.mainNavigatorKey!.currentContext!;
     context.to(
       () => SearchResultPage(
         keyword: keyword,
-        sourceKey: type ?? searchController.target,
+        sourceKey: target,
         options: searchController.options,
       ),
     );
   }
 
   void findSuggestions() {
-    var text = controller.text.split(" ").last;
+    var text = controller.text.split(" ").last.replaceFirst(RegExp('^-'), '');
     var suggestions = searchController.suggestions;
 
     suggestions.clear();
@@ -211,7 +221,10 @@ class PreSearchPage extends StatelessWidget {
       }
     }
 
-    if (!searchController.searchPageData.enableTagsSuggestions) return;
+    if (searchController.target != 'hitomi' &&
+        searchController.searchPageData?.enableTagsSuggestions != true) {
+      return;
+    }
 
     bool check(String text, String key, String value) {
       if (text.removeAllBlank == "") {
@@ -379,34 +392,19 @@ class PreSearchPage extends StatelessWidget {
     return StateBuilder<PreSearchController>(
       builder: (logic) {
         void onSelected(String text, TranslationType? type) {
-          var words = controller.text.split(" ");
-          if (words.length >= 2 &&
-              check("${words[words.length - 2]} ${words[words.length - 1]}",
-                  text, text.translateTagsToCN)) {
-            controller.text = controller.text.replaceLast(
-                "${words[words.length - 2]} ${words[words.length - 1]}", "");
-          } else {
-            controller.text =
-                controller.text.replaceLast(words[words.length - 1], "");
-          }
-          if (text.contains(" ")) {
-            if (logic.target == '3' &&
-                ["male", "female", "language"].contains(type?.name)) {
-              text = text.replaceAll(" ", '_');
-              text = "${type?.name}:$text";
-            } else {
-              text = "\"$text\"";
+          final words = controller.text.split(' ');
+          var partial = words.removeLast();
+          if (words.isNotEmpty && !partial.startsWith('-')) {
+            final twoWords = '${words.last} $partial';
+            if (check(twoWords.replaceFirst(RegExp('^-'), ''), text,
+                text.translateTagsToCN)) {
+              partial = twoWords;
+              words.removeLast();
             }
           }
-          if (logic.target == '1') {
-            if (type != null) {
-              controller.text += "${type.name}:$text ";
-            } else {
-              controller.text += "$text ";
-            }
-          } else {
-            controller.text += "$text ";
-          }
+          final insert = formatTagSuggestionInsert(logic.target, text,
+              namespace: type?.name, negative: partial.startsWith('-'));
+          controller.text = '${[...words, insert].join(' ')} ';
           logic.update([1, 100]);
           _focusNode.requestFocus();
         }
@@ -559,6 +557,7 @@ class PreSearchPage extends StatelessWidget {
             ListTile(title: Text("目标".tl)),
             Wrap(
               children: [
+                buildItem(logic, PreSearchController.all, '全网聚合'),
                 for (var source in comicSources)
                   buildItem(logic, source.key, source.name.tl)
               ],
@@ -599,15 +598,16 @@ class PreSearchPage extends StatelessWidget {
       id: "mode",
       builder: (logic) {
         var children = <Widget>[];
-        if (logic.searchPageData.customOptionsBuilder != null) {
+        final data = logic.searchPageData;
+        if (data == null) return const SizedBox.shrink();
+        if (data.customOptionsBuilder != null) {
           children.add(
-            logic.searchPageData.customOptionsBuilder!(context, [], (options) {
+            data.customOptionsBuilder!(context, [], (options) {
               logic.options = options;
             }),
           );
         } else {
-          final searchOptions =
-              logic.searchPageData.searchOptions ?? <SearchOptions>[];
+          final searchOptions = data.searchOptions ?? <SearchOptions>[];
           for (int i = 0; i < searchOptions.length; i++) {
             final option = searchOptions[i];
             children.add(ListTile(
@@ -629,7 +629,7 @@ class PreSearchPage extends StatelessWidget {
             ).paddingHorizontal(16));
           }
         }
-        if (logic.searchPageData.enableLanguageFilter) {
+        if (data.enableLanguageFilter) {
           children.add(buildLangSelector());
         }
         return Column(

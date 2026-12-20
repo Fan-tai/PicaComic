@@ -133,21 +133,19 @@ class EhGalleryPage extends BaseComicPage<Gallery> {
 
   @override
   void tapOnTag(String tag, String key) {
-    var namespace = "";
-    for (var entry in data!.tags.entries) {
-      if (entry.value.contains(tag)) {
-        namespace = entry.key;
-        break;
-      }
-    }
-    if (tag == data!.uploader) {
-      namespace = "uploader";
-    }
+    // A credited artist may also appear in another namespace.
+    final namespace = data!.tags.containsKey(key)
+        ? key
+        : tag == data!.uploader
+            ? "uploader"
+            : "";
     var keyword = tag.contains(" ") ? "\"$tag\"" : tag;
     if (namespace != "") {
       keyword = "$namespace:$keyword";
       // Opened from a search made of tags: add this tag to them.
-      var base = EhTagSettings.stackEnabled
+      var base = EhTagSettings.stackEnabled &&
+              namespace != "artist" &&
+              namespace != "group"
           ? ehTermsFromKeyword(
               SearchPageContext.keywordForComic("ehentai", link) ?? "")
           : null;

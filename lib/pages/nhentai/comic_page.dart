@@ -193,13 +193,15 @@ class NhentaiComicPage extends BaseComicPage<NhentaiComic> {
     if (namespace != null && NhentaiTagSettings.stackEnabled) {
       openNhentaiTagStack(
         context,
-        NhentaiTagStackContext.termsForComic(id),
+        namespace == "artist" || namespace == "group"
+            ? const []
+            : NhentaiTagStackContext.termsForComic(id),
         NhentaiTagTerm(namespace, tag),
       );
       return;
     }
     if (tag.contains(" | ")) {
-      tag = tag.replaceAll(' | ', '-');
+      tag = tag.split(' | ').first.trim();
     }
     if (tag.contains(" ")) {
       tag = tag.replaceAll(' ', '-');

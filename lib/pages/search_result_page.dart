@@ -12,6 +12,8 @@ import 'package:pica_comic/network/eh_network/tag_settings.dart';
 import 'package:pica_comic/network/eh_network/tag_stack.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/ehentai/tag_stack_bar.dart';
+import 'package:pica_comic/pica_rec/multi_search_page.dart';
+import 'package:pica_comic/pica_rec/multi_search_service.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
 import 'package:pica_comic/tools/translations.dart';
@@ -22,6 +24,7 @@ class _SearchPageComicList extends ComicsPage<BaseComic> {
     required this.keyword,
     required this.options,
     required this.header,
+    required this.recovery,
     required this.sourceKey,
   });
 
@@ -34,6 +37,23 @@ class _SearchPageComicList extends ComicsPage<BaseComic> {
 
   @override
   final Widget header;
+
+  final Widget Function() recovery;
+
+  @override
+  Widget buildEmptyView(BuildContext context) {
+    final empty = super.buildEmptyView(context);
+    if (sourceKey != 'ehentai') return empty;
+    final logic = StateController.find<ComicsPageLogic<BaseComic>>(tag: tag);
+    // Only recover a genuine empty first page, not a hidden or later page.
+    if (logic.current != 1 || logic.dividedComics?[1]?.isEmpty != true) {
+      return empty;
+    }
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [empty, recovery()],
+    );
+  }
 
   @override
   Future<Res<List<BaseComic>>> getComics(int i) async {
@@ -194,6 +214,63 @@ class _SearchResultPageState extends State<_SearchResultPage> {
     return terms == null || terms.length < 2 ? null : terms;
   }
 
+  Widget buildEhRecovery() {
+    final queries = buildEhFallbackQueries(keyword, searchTagNormalizer);
+
+    void retry(String query) {
+      controller.text = query;
+      setState(() => keyword = query);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (queries.withoutLanguage case final query?)
+            ActionChip(
+              label: const Text('移除语言限制'),
+              onPressed: () => retry(query),
+            ),
+          if (appdata.settings[20] == '0')
+            ActionChip(
+              label: const Text('切换到 ExHentai'),
+              onPressed: () {
+                appdata.settings[20] = '1';
+                appdata.updateSettings();
+                retry(keyword);
+              },
+            ),
+          if (options.elementAtOrNull(4) != '1')
+            ActionChip(
+              label: const Text('包含已删除画廊'),
+              onPressed: () {
+                options = List.generate(5, (i) => options.elementAtOrNull(i) ?? '');
+                options[4] = '1';
+                retry(keyword);
+              },
+            ),
+          if (queries.english case final query?)
+            ActionChip(
+              label: Text('英文标签 · $query'),
+              onPressed: () => retry(query),
+            ),
+          if (queries.kanji case final query?)
+            ActionChip(
+              label: Text('日文汉字 · $query'),
+              onPressed: () => retry(query),
+            ),
+          ActionChip(
+            label: const Text('全网聚合'),
+            onPressed: () => context.to(() => MultiSearchPage(keyword: keyword)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void removeStackedTerm(EhTagTerm term) {
     var rest = [
       for (var t in ehTermsFromKeyword(keyword) ?? const <EhTagTerm>[])
@@ -319,7 +396,9 @@ class _SearchResultPageState extends State<_SearchResultPage> {
         child: _SearchPageComicList(
           keyword: keyword,
           sourceKey: sourceKey,
-          key: Key(keyword + options.toString() + sourceKey),
+          key: ValueKey((keyword, options.toString(), sourceKey,
+              sourceKey == 'ehentai' ? appdata.settings[20] : null)),
+          recovery: buildEhRecovery,
           header: SliverPersistentHeader(
             pinned: _showFab && SmoothScrollProvider.isMouseScroll,
             floating: !SmoothScrollProvider.isMouseScroll,

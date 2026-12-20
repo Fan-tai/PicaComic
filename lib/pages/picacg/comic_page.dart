@@ -145,18 +145,10 @@ class PicacgComicPage extends BaseComicPage<ComicItem> {
 
   @override
   void tapOnTag(String tag, String key) {
-    if (data!.categories.contains(tag)) {
+    if (data!.author != tag && data!.categories.contains(tag)) {
       context.to(
         () => CategoryComicsPage(
           category: tag,
-          categoryKey: "picacg",
-        ),
-      );
-    } else if (data!.author == tag) {
-      context.to(
-        () => CategoryComicsPage(
-          category: tag,
-          param: "a",
           categoryKey: "picacg",
         ),
       );

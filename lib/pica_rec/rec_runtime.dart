@@ -153,14 +153,18 @@ class RecRuntime {
     await ready;
     final full = database.getSnapshot(comic.source, comic.id) ?? comic;
     database.upsertSnapshot(full);
-    database.addEvent(RecEvent(
-        source: full.source,
-        comicId: full.id,
-        type: earlyExit
-            ? RecEventType.earlyExitDislike
-            : RecEventType.notInterested,
-        target: reason));
-    final expires = DateTime.now().add(const Duration(days: 14));
+    final isNeutralSeen = !earlyExit && reason == '看过';
+    if (!isNeutralSeen) {
+      database.addEvent(RecEvent(
+          source: full.source,
+          comicId: full.id,
+          type: earlyExit
+              ? RecEventType.earlyExitDislike
+              : RecEventType.notInterested,
+          target: reason));
+    }
+    final expires = DateTime.now()
+        .add(Duration(days: isNeutralSeen ? 90 : 14));
     for (final key in {
       ...scorer.normalizer.fingerprints(full).all,
       ...scorer.normalizer.fingerprints(comic).all

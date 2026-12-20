@@ -109,6 +109,17 @@ void main() {
       expect(runtime.database.activeFingerprints(), contains('jm:other'));
     });
 
+    test('seen dismissal cools down for 90 days without logging dislike',
+        () async {
+      await runtime.dismiss(comic('seen_id'), '看过');
+      expect(runtime.database.recentEvents(), isEmpty);
+      expect(runtime.database.activeFingerprints(), contains('jm:seen_id'));
+      expect(
+          runtime.database.activeFingerprints(
+              now: DateTime.now().add(const Duration(days: 30))),
+          contains('jm:seen_id'));
+    });
+
     test('AI preference survives reopening the runtime', () async {
       SharedPreferences.setMockInitialValues({});
       RecRuntime open() => RecRuntime(

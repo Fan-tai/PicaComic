@@ -109,7 +109,7 @@ class _ReadingSession {
       page: maxPageSeen, maxPage: pageCount, turns: pageTurns,
       dwellSeconds: dwell, reachedEnd: reachedEnd,
     ));
-    if (maxPageSeen < 2 || maxPageSeen > 5 || dwell <= 8 || reachedEnd) return;
+    if (maxPageSeen < 1 || maxPageSeen > 5 || dwell < 3 || reachedEnd) return;
     final folders = await LocalFavoritesManager().find(data.favoriteId, data.favoriteType);
     final detail = BaseComicPage.tagsStack.isNotEmpty ? BaseComicPage.tagsStack.last : null;
     final fav = folders.isNotEmpty ||
@@ -132,7 +132,7 @@ class _ReadingSession {
       child: Text(label),
     );
     messenger.showSnackBar(SnackBar(
-      duration: const Duration(seconds: 2),
+      duration: const Duration(seconds: 4),
       content: Wrap(alignment: WrapAlignment.spaceEvenly, children: [
         action('只是稍后再看', () {
           if (!runtime.watchLater.contains(source, data.id)) runtime.toggleWatchLater(comic);

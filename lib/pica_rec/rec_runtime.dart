@@ -18,9 +18,9 @@ bool shouldPromptEarlyExit({
   required bool fav,
   required bool watchLater,
 }) =>
-    maxPageSeen >= 2 &&
+    maxPageSeen >= 1 &&
     maxPageSeen <= 5 &&
-    dwellSec > 8 &&
+    dwellSec >= 3 &&
     !reachedEnd &&
     !fav &&
     !watchLater;

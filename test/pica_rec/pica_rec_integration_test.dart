@@ -267,10 +267,10 @@ void main() {
     });
 
     test(
-        'early exit requires 2..5 seen, over eight seconds and no completion or save',
+        'early exit requires 1..5 seen, at least three seconds and no completion or save',
         () {
       bool prompt(int page,
-              {int dwell = 9,
+              {int dwell = 3,
               bool end = false,
               bool fav = false,
               bool saved = false}) =>
@@ -284,12 +284,13 @@ void main() {
         for (var p = 0; p < 8; p++)
           if (prompt(p)) p
       ], [
+        1,
         2,
         3,
         4,
         5
       ]);
-      expect(prompt(2, dwell: 8), isFalse);
+      expect(prompt(1, dwell: 2), isFalse);
       expect(prompt(4, end: true), isFalse);
       expect(prompt(4, fav: true), isFalse);
       expect(prompt(4, saved: true), isFalse);

@@ -24,6 +24,10 @@ import 'package:pica_comic/pages/favorites/local_favorites.dart';
 import 'package:pica_comic/pages/favorites/local_favorites_marks.dart';
 import 'package:pica_comic/pages/reader/comic_reading_page.dart';
 import 'package:pica_comic/pages/search_result_page.dart';
+import 'package:pica_comic/pica_rec/multi_search_page.dart';
+import 'package:pica_comic/pica_rec/multi_search_service.dart';
+import 'package:pica_comic/pica_rec/rec_models.dart';
+import 'package:pica_comic/pica_rec/rec_runtime.dart';
 import 'package:pica_comic/tools/tags_translation.dart';
 import 'package:pica_comic/tools/translations.dart';
 import 'show_image_page.dart';
@@ -585,6 +589,7 @@ class ThumbnailsData {
 }
 
 class ComicPageLogic<T extends Object> extends StateController {
+  RecComicSnapshot? recComic;
   bool loading = true;
   T? data;
   String? message;
@@ -762,6 +767,37 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
 
   FavoriteItem toLocalFavoriteItem();
 
+  void _saveRecSnapshot(ComicPageLogic<T> logic) {
+    if (!RecSource.active.contains(sourceKey)) return;
+    final item = toLocalFavoriteItem();
+    final terms = <String>{};
+    final metadata = {'ID', '时间'.tl, '上传者'.tl, '汉化'.tl};
+    for (final field in tags?.entries ?? const <MapEntry<String, List<String>>>[]) {
+      if (metadata.contains(field.key)) continue;
+      final ns = field.key == '作者'.tl ? 'artist' : switch (field.key) {
+        'Artists' => 'artist',
+        'Groups' => 'group',
+        'Languages' => 'language',
+        'Parodies' => 'parody',
+        'Characters' => 'character',
+        _ => sourceKey == RecSource.ehentai && field.key != '类型'.tl
+            ? field.key : '',
+      };
+      for (final tag in field.value) {
+        if (tag.isEmpty || tag == '未知'.tl) continue;
+        terms.add(ns.isEmpty ? tag : '$ns:$tag');
+      }
+    }
+    final comic = RecComicSnapshot(
+      source: sourceKey, id: id, title: item.name,
+      author: sourceKey == RecSource.picacg || sourceKey == RecSource.jm
+          ? item.author : terms.where((t) => t.startsWith('artist:')).firstOrNull?.substring(7) ?? '',
+      cover: cover ?? item.coverPath, tags: terms,
+    );
+    RecRuntime.instance.database.upsertSnapshot(comic);
+    logic.recComic = comic;
+  }
+
   void _refreshMarkInfoIfMarked() {
     try {
       if (LocalFavoritesManager().isInitialized) {
@@ -816,7 +852,15 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
                 loadData,
                 loadFavorite,
                 () => id,
-                onDataLoaded: _refreshMarkInfoIfMarked,
+                onDataLoaded: () {
+                  if (!context.mounted) return;
+                  _refreshMarkInfoIfMarked();
+                  try {
+                    _saveRecSnapshot(logic);
+                  } catch (error) {
+                    debugPrint('Could not save recommendation snapshot: $error');
+                  }
+                },
               );
               return buildLoading(context);
             } else if (logic.message != null) {
@@ -1285,9 +1329,30 @@ abstract class BaseComicPage<T extends Object> extends StatelessWidget {
                 },
               ),
               if (width >= 500) buildItem("下载".tl, Icons.download, download),
+              if (logic.recComic case final comic?) ...[
+                ValueListenableBuilder<int>(
+                  valueListenable: RecRuntime.instance.version,
+                  builder: (context, _, __) {
+                    final saved = RecRuntime.instance.watchLater.contains(comic.source, comic.id);
+                    return buildItem(saved ? '已加入' : '稍后再看',
+                        saved ? Icons.bookmark : Icons.bookmark_border,
+                        () => RecRuntime.instance.toggleWatchLater(comic));
+                  },
+                ),
+                buildItem('全网找汉化', Icons.translate, () {
+                  final query = buildTranslationSearchQuery(comic.title, tags: comic.tags);
+                  context.to(() => MultiSearchPage(keyword: query));
+                }),
+              ],
               if (onLike != null)
                 buildItem(likeCount ?? "喜欢".tl,
-                    isLiked ? Icons.favorite : Icons.favorite_border, onLike!),
+                    isLiked ? Icons.favorite : Icons.favorite_border, () {
+                  final wasLiked = isLiked;
+                  onLike!();
+                  if (!wasLiked && isLiked && logic.recComic != null) {
+                    RecRuntime.instance.like(logic.recComic!);
+                  }
+                }),
               if (openComments != null)
                 buildItem(commentsCount ?? "评论".tl, Icons.comment_outlined,
                     openComments!),

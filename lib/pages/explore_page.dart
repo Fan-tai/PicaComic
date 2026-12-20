@@ -7,6 +7,7 @@ import 'package:pica_comic/network/base_comic.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/category_comics_page.dart';
 import 'package:pica_comic/pages/search_result_page.dart';
+import 'package:pica_comic/pica_rec/rec_explore_page.dart';
 import 'package:pica_comic/tools/extensions.dart';
 import 'package:pica_comic/tools/translations.dart';
 
@@ -25,21 +26,17 @@ class _ExplorePageState extends State<ExplorePage>
 
   double location = 0;
 
-  var pages = appdata.appSettings.explorePages;
+  static const recTab = '__pica_rec__';
+  final recKey = GlobalKey<RecExplorePageState>();
+  late final List<String> pages;
 
   @override
   void initState() {
-    pages = appdata.appSettings.explorePages;
+    final configured = appdata.appSettings.explorePages;
     var all = ComicSource.sources.map((e) => e.explorePages).expand((e) => e.map((e) => e.title)).toList();
-    pages = pages.where((e) => all.contains(e)).toList();
-    if(pages.isEmpty && appdata.appSettings.explorePages.isNotEmpty) {
-      if(appdata.appSettings.explorePages.first.isNum) {
-        // is odd data, update
-        appdata.appSettings.explorePages = all;
-        pages = all;
-        appdata.updateSettings();
-      }
-    }
+    final enabled = configured.where(all.contains);
+    final legacy = enabled.isEmpty && configured.isNotEmpty && configured.first.isNum;
+    pages = [recTab, ...(legacy ? all : enabled)];
     controller = TabController(
       length: pages.length,
       vsync: this,
@@ -47,9 +44,19 @@ class _ExplorePageState extends State<ExplorePage>
     super.initState();
   }
 
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
   void refresh() {
     int page = controller.index;
     String currentPageId = pages[page];
+    if (currentPageId == recTab) {
+      recKey.currentState?.refresh();
+      return;
+    }
     StateController.find<SimpleController>(tag: currentPageId).refresh();
   }
 
@@ -63,10 +70,12 @@ class _ExplorePageState extends State<ExplorePage>
       );
 
   Tab buildTab(String i) {
-    return Tab(text: i.tl, key: Key(i));
+    return Tab(text: i == recTab ? '为你推荐' : i.tl, key: Key(i));
   }
 
-  Widget buildBody(String i) => _SingleExplorePage(i, key: Key(i));
+  Widget buildBody(String i) => i == recTab
+      ? RecExplorePage(key: recKey)
+      : _SingleExplorePage(i, key: Key(i));
 
   @override
   Widget build(BuildContext context) {

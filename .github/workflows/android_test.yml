@@ -86,6 +86,9 @@ jobs:
         run: flutter build apk --release --no-pub --target-platform android-arm64,android-x64 --dart-define=PICA_TEST_NUMBER=$PICA_TEST_NUMBER --dart-define=PICA_TEST_VERSION=$PICA_TEST_VERSION
       - name: Verify and package APK
         shell: bash
+        env:
+          EXPECTED_CERT: ${{ secrets.ANDROID_TEST_CERT_SHA256 }}
+          UPSTREAM: ${{ github.repository == 'Et3rW/PicaComic' }}
         run: |
           mkdir -p dist
           apk="PicaComic-$TEST_VERSION-test.apk"
@@ -93,11 +96,17 @@ jobs:
           build_tools=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)
           signature=$("$ANDROID_HOME/build-tools/$build_tools/apksigner" verify --verbose --print-certs "dist/$apk")
           echo "$signature"
-          if [[ "$PICA_TEST_SIGNING" == fixed ]]; then
-            # Every test build is signed by this certificate, so a newer test
-            # build of the same version installs over the older one.
+          digests=$(grep -E 'certificate SHA-256 digest:' <<< "$signature" | sed -E 's/.*digest: //; s/://g' | tr 'A-F' 'a-f' | sort -u)
+          echo "Signing certificate SHA-256: $digests"
+          if [[ -n "$EXPECTED_CERT" ]]; then
+            expected_cert=$(tr -d ':[:space:]' <<< "$EXPECTED_CERT" | tr 'A-F' 'a-f')
+            [[ "$expected_cert" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid ANDROID_TEST_CERT_SHA256"; exit 1; }
+          elif [[ "$UPSTREAM" == true && "$PICA_TEST_SIGNING" == fixed ]]; then
             expected_cert=b0c88322130e114c4ed2cce5533c2eb9e87c7ecaddd0b43025bcae3cfdcf22c5
-            digests=$(grep -E 'certificate SHA-256 digest:' <<< "$signature" | sed -E 's/.*digest: //; s/://g' | tr 'A-F' 'a-f' | sort -u)
+          else
+            expected_cert=''
+          fi
+          if [[ -n "$expected_cert" ]]; then
             [[ "$digests" == "$expected_cert" ]] || { echo "Unexpected signing certificate: $digests"; exit 1; }
           fi
           badging=$("$ANDROID_HOME/build-tools/$build_tools/aapt" dump badging "dist/$apk")

@@ -35,6 +35,8 @@ import 'package:pica_comic/network/jm_network/jm_models.dart';
 import 'package:pica_comic/network/nhentai_network/nhentai_main_network.dart';
 import 'package:pica_comic/network/res.dart';
 import 'package:pica_comic/pages/comic_page.dart';
+import 'package:pica_comic/pica_rec/rec_models.dart';
+import 'package:pica_comic/pica_rec/rec_runtime.dart';
 import 'package:pica_comic/tools/keep_screen_on.dart';
 import 'package:pica_comic/foundation/image_manager.dart';
 import 'package:pica_comic/foundation/history.dart';
@@ -69,8 +71,81 @@ part 'reading_settings.dart';
 
 part 'reading_data.dart';
 
+class _ReadingSession {
+  late DateTime sessionStart;
+  int maxPageSeen = 0;
+  int? pageCount;
+  int pageTurns = 0;
+  bool reachedEnd = false;
+  (int, int)? previous;
+
+  void observe(ComicReadingPageLogic logic) {
+    if (logic.length == 0 || logic.index < 1 || logic.index > logic.length) return;
+    final position = (logic.order, logic.index);
+    if (previous != null && previous != position) pageTurns++;
+    previous = position;
+    final spread = logic.readingMethod.isTwoPage &&
+        !(logic.singlePageForFirstScreen && logic.index == 1);
+    final page = spread && logic.index < logic.length ? logic.index + 1 : logic.index;
+    if (page > maxPageSeen) {
+      maxPageSeen = page;
+      pageCount = logic.length;
+    }
+    reachedEnd |= page == logic.length;
+  }
+
+  Future<void> finish(ReadingData data, History? history) async {
+    final source = data.sourceKey.toLowerCase();
+    if (!RecSource.active.contains(source)) return;
+    final runtime = RecRuntime.instance;
+    final dwell = DateTime.now().difference(sessionStart).inSeconds;
+    final snapshot = runtime.database.getSnapshot(source, data.id);
+    final comic = snapshot ??
+        RecComicSnapshot(source: source, id: data.id, title: data.title,
+            cover: history?.cover ?? '');
+    if (snapshot == null) runtime.database.upsertSnapshot(comic);
+    runtime.database.logSession(ReadingSessionRecord(
+      source: source, comicId: data.id, createdAt: sessionStart,
+      page: maxPageSeen, maxPage: pageCount, turns: pageTurns,
+      dwellSeconds: dwell, reachedEnd: reachedEnd,
+    ));
+    if (maxPageSeen < 2 || maxPageSeen > 5 || dwell <= 8 || reachedEnd) return;
+    final folders = await LocalFavoritesManager().find(data.favoriteId, data.favoriteType);
+    final detail = BaseComicPage.tagsStack.isNotEmpty ? BaseComicPage.tagsStack.last : null;
+    final fav = folders.isNotEmpty ||
+        (detail?.recComic?.key == comic.key && detail?.favorite == true) ||
+        ImageFavoriteManager.getAll().any((image) => image.id == '${data.sourceKey}-${data.id}');
+    if (!shouldPromptEarlyExit(maxPageSeen: maxPageSeen, dwellSec: dwell,
+        reachedEnd: reachedEnd, fav: fav, watchLater: runtime.watchLater.contains(source, data.id))) {
+      return;
+    }
+    final context = App.globalContext;
+    if (context == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    Widget action(String label, VoidCallback onTap) => TextButton(
+      style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.inversePrimary),
+      onPressed: () {
+        messenger.hideCurrentSnackBar();
+        onTap();
+      },
+      child: Text(label),
+    );
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 2),
+      content: Wrap(alignment: WrapAlignment.spaceEvenly, children: [
+        action('只是稍后再看', () {
+          if (!runtime.watchLater.contains(source, data.id)) runtime.toggleWatchLater(comic);
+        }),
+        action('不合胃口·少推', () => runtime.dismiss(comic, '不合胃口', earlyExit: true)),
+      ]),
+    ));
+  }
+}
+
 ///阅读器
 class ComicReadingPage extends StatelessWidget {
+  final _session = _ReadingSession();
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   final ReadingData readingData;
@@ -212,6 +287,8 @@ class ComicReadingPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return StateBuilder<ComicReadingPageLogic>(initState: (logic) {
+      _session.sessionStart = DateTime.now();
+      logic.addIndexChangeCallback((_) => _session.observe(logic));
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
       if (appdata.settings[14] == "1") {
         setKeepScreenOn();
@@ -245,6 +322,9 @@ class ComicReadingPage extends StatelessWidget {
       }
     }, dispose: (logic) {
       logic.closed = true;
+      unawaited(_session.finish(readingData, history).catchError((Object error) {
+        debugPrint('Could not record reading session: $error');
+      }));
       // The chapter goes on being translated without the reader.
       if (logic.translationTask case var task?) {
         task.inReader = false;
@@ -501,6 +581,7 @@ class ComicReadingPage extends StatelessWidget {
       logic.errorMessage = res.errorMessage;
     } else {
       logic.urls = res.data;
+      if (!logic.closed) _session.observe(logic);
     }
     logic.isLoading = false;
     // A new chapter is translated as a whole too while translation is on.
